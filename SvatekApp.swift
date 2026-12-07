@@ -34,6 +34,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         registerNotificationCategories(center: center)
+        NotificationService.shared.registerBGRefreshTask()
+        NotificationService.shared.scheduleNextBGRefresh()
         return true
     }
 

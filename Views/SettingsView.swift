@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UserNotifications
 
 struct SettingsView: View {
     @Query private var people: [Person]
@@ -11,6 +12,7 @@ struct SettingsView: View {
 
     @State private var notificationPermissionDenied = false
     @State private var digestTime = Date()
+    @State private var pendingCount = 0
 
     var body: some View {
         NavigationStack {
@@ -46,7 +48,7 @@ struct SettingsView: View {
                     Label("Denní přehled", systemImage: "bell.badge.fill").textCase(nil)
                 } footer: {
                     if enabled {
-                        Text("Každé ráno dostaneš upozornění se jmény slavícími svátek nebo narozeniny – ze svého seznamu i z českého kalendáře.")
+                        Text("Každé ráno dostaneš upozornění se jmény slavícími svátek nebo narozeniny – ze svého seznamu i z českého kalendáře. Přehled se plánuje dopředu a obnovuje se na pozadí.")
                     } else {
                         Text("Zapni, aby tě aplikace každé ráno připomněla kdo dnes slaví.")
                     }
@@ -77,8 +79,18 @@ struct SettingsView: View {
                     LabeledContent("Sledované osoby", value: "\(people.count)")
                     LabeledContent("Osoby se svátkem", value: "\(people.filter { $0.nameDayComponents != nil }.count)")
                     LabeledContent("Osoby s narozeninami", value: "\(people.filter { $0.birthdayComponents != nil }.count)")
+                    LabeledContent(
+                        "Naplánované notifikace",
+                        value: "\(pendingCount) / \(NotificationService.pendingLimit)"
+                    )
                 } header: {
                     Label("Statistiky", systemImage: "chart.bar.fill").textCase(nil)
+                } footer: {
+                    if pendingCount >= NotificationService.pendingLimit {
+                        Text("iOS povolí max \(NotificationService.pendingLimit) čekajících notifikací. Appka upřednostní nejbližší události.")
+                    } else {
+                        Text("Počet lokálních připomínek ve frontě systému (limit iOS je \(NotificationService.pendingLimit)).")
+                    }
                 }
             }
             .navigationTitle("Nastavení")
@@ -97,7 +109,10 @@ struct SettingsView: View {
         var c = DateComponents()
         c.hour = hour; c.minute = minute
         digestTime = Calendar.current.date(from: c) ?? Date()
-        Task { await checkPermission() }
+        Task {
+            await checkPermission()
+            await refreshPendingCount()
+        }
     }
 
     private func checkPermission() async {
@@ -105,6 +120,11 @@ struct SettingsView: View {
         await MainActor.run {
             notificationPermissionDenied = settings.authorizationStatus == .denied
         }
+    }
+
+    private func refreshPendingCount() async {
+        let count = await NotificationService.shared.pendingRequestCount()
+        await MainActor.run { pendingCount = count }
     }
 
     private func handleToggle(_ newValue: Bool) async {
@@ -120,13 +140,29 @@ struct SettingsView: View {
             reschedule()
         } else {
             NotificationService.shared.cancelDailyDigest()
+            // Po vypnutí digesto přepočítat osobní připomínky, ať se uvolní budget.
+            NotificationService.shared.rescheduleEverything(
+                people: people,
+                digestEnabled: false,
+                hour: hour,
+                minute: minute
+            ) {
+                Task { await refreshPendingCount() }
+            }
+            return
         }
+        await refreshPendingCount()
     }
 
     private func reschedule() {
         guard enabled else { return }
-        NotificationService.shared.scheduleDailyDigest(hour: hour, minute: minute, people: people)
+        NotificationService.shared.rescheduleEverything(
+            people: people,
+            digestEnabled: true,
+            hour: hour,
+            minute: minute
+        ) {
+            Task { await refreshPendingCount() }
+        }
     }
 }
-
-import UserNotifications
