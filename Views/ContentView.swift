@@ -120,8 +120,9 @@ struct ContentView: View {
                 }
                 .padding(.top, 8)
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("Svátky & Narozeniny")
+            .background(Theme.surface)
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, prompt: "Hledat jméno…")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -130,7 +131,11 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "gearshape")
                             .font(.system(size: 17))
+                            .foregroundStyle(Theme.brandDeep)
                     }
+                }
+                ToolbarItem(placement: .principal) {
+                    SlavimeWordmark(size: 22, showSubtitle: true)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
@@ -147,6 +152,7 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Theme.brandPrimary)
                     }
                 }
             }
@@ -253,14 +259,15 @@ struct NotificationPermissionBanner: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "bell.slash.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Theme.brandPrimary)
                     .font(.title3)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
                         .font(.subheadline.bold())
+                        .foregroundStyle(Theme.ink)
                     Text(message)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -275,10 +282,15 @@ struct NotificationPermissionBanner: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .tint(Theme.brandPrimary)
             .controlSize(.small)
         }
         .padding(14)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+        .background(Theme.brandPrimary.opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+                .stroke(Theme.brandPrimary.opacity(0.22), lineWidth: 1)
+        )
     }
 }
 
@@ -299,39 +311,36 @@ struct TodayCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
 
-            // Header row
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
+            // Header row – brand hero
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(weekdayStr)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
+                        .foregroundStyle(Theme.brandDeep.opacity(0.72))
                     Text(dateStr)
-                        .font(.title2.bold())
-                    // Znamení zvěrokruhu
-                    HStack(spacing: 3) {
+                        .font(Theme.displayDate(30))
+                        .foregroundStyle(Theme.brandDeep)
+                    HStack(spacing: 4) {
                         Image(systemName: "moon.stars.fill")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
                         Text(zodiac.name)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
+                    .foregroundStyle(Theme.inkSecondary)
                 }
                 Spacer()
                 Button { showCalendar = true } label: {
-                    Group {
-                        if todayPersonEvents.isEmpty {
-                            Image(systemName: "calendar")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Image(systemName: "party.popper.fill")
-                                .foregroundStyle(Color.orange)
-                        }
+                    ZStack {
+                        Circle()
+                            .fill(Theme.brandPrimary.opacity(todayPersonEvents.isEmpty ? 0.12 : 0.18))
+                            .frame(width: 52, height: 52)
+                        Image(systemName: todayPersonEvents.isEmpty ? "calendar" : "party.popper.fill")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(Theme.brandPrimary)
                     }
-                    .font(.system(size: 28))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Kalendář")
             }
             .padding(.horizontal, 18)
             .padding(.top, 18)
@@ -341,35 +350,31 @@ struct TodayCard: View {
                     .presentationDetents([.large])
             }
 
-            Divider().padding(.horizontal, 14)
-
             // Státní svátek
             if let holiday = todayHoliday {
                 HStack(spacing: 6) {
                     Image(systemName: "flag.fill")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.red)
                     Text(holiday)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.red)
-                        .textCase(.uppercase)
                 }
+                .foregroundStyle(Theme.holiday)
                 .padding(.horizontal, 18)
-                .padding(.top, 14)
+                .padding(.bottom, 8)
             }
 
             // Svátek z kalendáře
             if !todayCalendarNames.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("Svátek dle kalendáře", systemImage: "sun.max.fill")
+                    Label("Dnes má svátek", systemImage: "sun.max.fill")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
-                        .textCase(.uppercase)
+                        .foregroundStyle(Theme.nameday)
                     Text(todayCalendarNames.joined(separator: " · "))
-                        .font(.title3.bold())
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(Theme.ink)
                 }
                 .padding(.horizontal, 18)
-                .padding(.top, todayHoliday != nil ? 8 : 14)
+                .padding(.top, todayHoliday != nil ? 2 : 4)
             }
 
             // Osoby ze seznamu – dnes slaví
@@ -380,7 +385,7 @@ struct TodayCard: View {
                             HStack(spacing: 12) {
                                 PersonAvatarView(person: event.person, size: 44)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(event.person.displayName).font(.headline).foregroundStyle(.primary)
+                                    Text(event.person.displayName).font(.headline).foregroundStyle(Theme.ink)
                                     Label(event.kindLabel, systemImage: event.kindIcon)
                                         .font(.subheadline)
                                         .foregroundStyle(event.kindColor)
@@ -389,44 +394,50 @@ struct TodayCard: View {
                                 Text("Dnes")
                                     .font(.caption.bold())
                                     .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(event.kindColor.opacity(0.12), in: Capsule())
+                                    .background(event.kindColor.opacity(0.14), in: Capsule())
                                     .foregroundStyle(event.kindColor)
                             }
                             .padding(.horizontal, 14).padding(.vertical, 10)
-                            .background(event.kindColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+                            .background(Theme.surfaceCard.opacity(0.72), in: RoundedRectangle(cornerRadius: Theme.radiusChip, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 10)
+                .padding(.top, 12)
             } else if todayCalendarNames.isEmpty {
                 Text("Dnes nikdo neslaví svátek.")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.inkSecondary)
                     .padding(.horizontal, 18)
-                    .padding(.top, 14)
+                    .padding(.top, 10)
             }
 
             // Zítřejší teaser
             if !tomorrowCalendarNames.isEmpty {
-                Divider().padding(.horizontal, 14).padding(.top, 14)
                 HStack(spacing: 6) {
-                    Text("Zítra slaví svátek: ")
+                    Text("Zítra slaví: ")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.inkSecondary)
                     + Text(tomorrowCalendarNames.joined(separator: ", "))
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.brandDeep)
                 }
                 .padding(.horizontal, 18)
-                .padding(.top, 10)
+                .padding(.top, 14)
             }
 
             Spacer().frame(height: 18)
         }
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-        .shadow(color: .black.opacity(0.05), radius: 8, x: 0, y: 4)
+        .background(
+            Theme.heroGradient,
+            in: RoundedRectangle(cornerRadius: Theme.radiusHero, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.radiusHero, style: .continuous)
+                .stroke(Theme.brandPrimary.opacity(0.18), lineWidth: 1)
+        )
+        .shadow(color: Theme.brandPrimary.opacity(0.12), radius: 14, x: 0, y: 6)
     }
 
     private var weekdayStr: String {
@@ -475,7 +486,7 @@ struct UpcomingStrip: View {
                             .frame(width: 88)
                             .padding(.vertical, 14)
                             .padding(.horizontal, 4)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                            .brandCardStyle(radius: Theme.radiusCard)
                         }
                         .buttonStyle(.plain)
                     }
@@ -519,9 +530,9 @@ struct EventCard: View {
                 } else if event.daysUntil == 1 {
                     Text("Zítra")
                         .font(.subheadline.bold())
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Theme.brandPrimary)
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Color.orange.opacity(0.1), in: Capsule())
+                        .background(Theme.brandPrimary.opacity(0.12), in: Capsule())
                 } else {
                     VStack(spacing: 0) {
                         Text("\(event.daysUntil)").font(.title3.bold()).foregroundStyle(event.kindColor)
@@ -532,7 +543,7 @@ struct EventCard: View {
             }
         }
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .brandCardStyle()
     }
 }
 
@@ -551,7 +562,7 @@ struct UnknownPersonCard: View {
             Spacer()
         }
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .brandCardStyle()
     }
 }
 
@@ -561,21 +572,39 @@ struct EmptyAddCard: View {
     let onTap: () -> Void
     var body: some View {
         Button(action: onTap) {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle().fill(Color.accentColor.opacity(0.1)).frame(width: 52, height: 52)
-                    Image(systemName: "person.badge.plus")
-                        .font(.system(size: 22)).foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle().fill(Theme.brandPrimary.opacity(0.14)).frame(width: 52, height: 52)
+                        Image(systemName: "person.badge.plus")
+                            .font(.system(size: 22)).foregroundStyle(Theme.brandPrimary)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Přidat první osobu").font(.headline).foregroundStyle(Theme.ink)
+                        Text("Nikdy nezapomeň popřát")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Theme.brandDeep)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(Theme.inkSecondary).font(.caption)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Přidat první osobu").font(.headline)
-                    Text("Zadej jméno a nastav připomínky").font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.caption)
+                Text("Zadej jméno a nastav připomínky svátků i narozenin.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.inkSecondary)
             }
-            .padding(14)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            .padding(16)
+            .background(
+                LinearGradient(
+                    colors: [Theme.champagne.opacity(0.9), Theme.surfaceCard],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                in: RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.radiusCard, style: .continuous)
+                    .stroke(Theme.brandPrimary.opacity(0.2), lineWidth: 1)
+            )
         }
         .buttonStyle(.plain)
     }
@@ -606,11 +635,14 @@ struct CategoryFilterBar: View {
                     } label: {
                         Label(chip.label, systemImage: chip.icon)
                             .font(.subheadline.weight(isActive ? .semibold : .regular))
-                            .foregroundStyle(isActive ? .white : .primary)
+                            .foregroundStyle(isActive ? .white : Theme.ink)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
                             .background(
-                                Capsule().fill(isActive ? Color.accentColor : Color(.secondarySystemGroupedBackground))
+                                Capsule().fill(isActive ? Theme.brandPrimary : Theme.surfaceCard)
+                            )
+                            .overlay(
+                                Capsule().stroke(isActive ? Color.clear : Theme.cardStroke, lineWidth: 1)
                             )
                     }
                     .buttonStyle(.plain)
@@ -627,9 +659,8 @@ struct SectionHeader: View {
     let icon: String
     var body: some View {
         Label(title, systemImage: icon)
-            .font(.subheadline.bold())
-            .foregroundStyle(.secondary)
-            .textCase(.uppercase)
+            .font(Theme.sectionLabel)
+            .foregroundStyle(Theme.inkSecondary)
     }
 }
 
@@ -650,7 +681,7 @@ struct PersonAvatarView: View {
             } else {
                 ZStack {
                     Circle()
-                        .fill((Color(hex: person.colorHex) ?? .blue).gradient)
+                        .fill((Color(hex: person.colorHex) ?? Theme.brandPrimary).gradient)
                         .frame(width: size, height: size)
                     Text(person.emoji)
                         .font(.system(size: size * 0.48))

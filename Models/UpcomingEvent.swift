@@ -41,8 +41,8 @@ struct UpcomingEvent: Identifiable {
 
     var kindColor: Color {
         switch kind {
-        case .nameDay: return Color(hex: person.colorHex) ?? .blue
-        case .birthday: return .pink
+        case .nameDay: return Theme.nameday
+        case .birthday: return Theme.birthday
         }
     }
 

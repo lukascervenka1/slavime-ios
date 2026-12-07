@@ -17,7 +17,7 @@ struct GiftReminderPickerView: View {
                     HStack(spacing: 14) {
                         ZStack {
                             Circle()
-                                .fill((Color(hex: person.colorHex) ?? .blue).gradient)
+                                .fill((Color(hex: person.colorHex) ?? Theme.brandPrimary).gradient)
                                 .frame(width: 50, height: 50)
                             Text(person.emoji).font(.system(size: 22))
                         }

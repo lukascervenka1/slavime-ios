@@ -25,6 +25,7 @@
 		AA000050 /* Anniversary.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000051 /* Anniversary.swift */; };
 		AA000052 /* ContactImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000053 /* ContactImportView.swift */; };
 		AA000054 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000055 /* SettingsView.swift */; };
+		AA000057 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000058 /* Theme.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -48,6 +49,7 @@
 		AA000053 /* ContactImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactImportView.swift; sourceTree = "<group>"; };
 		AA000055 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		AA000056 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA000058 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -65,6 +67,7 @@
 			isa = PBXGroup;
 			children = (
 				AA000010 /* SvatekApp.swift */,
+				AA000058 /* Theme.swift */,
 				AA000045 /* AppIconPreview.swift */,
 				AA000056 /* Info.plist */,
 				AA000030 /* Models */,
@@ -190,6 +193,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA000020 /* SvatekApp.swift in Sources */,
+				AA000057 /* Theme.swift in Sources */,
 				AA000021 /* Person.swift in Sources */,
 				AA000029 /* UpcomingEvent.swift in Sources */,
 				AA000022 /* NameDayService.swift in Sources */,

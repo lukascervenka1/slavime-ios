@@ -8,7 +8,7 @@ struct EventRowView: View {
             // Avatar
             ZStack {
                 Circle()
-                    .fill((Color(hex: event.person.colorHex) ?? .blue).gradient)
+                    .fill((Color(hex: event.person.colorHex) ?? Theme.brandPrimary).gradient)
                     .frame(width: 50, height: 50)
                 Text(event.person.emoji)
                     .font(.system(size: 22))
@@ -54,18 +54,5 @@ struct EventRowView: View {
             }
         }
         .padding(.vertical, 5)
-    }
-}
-
-// MARK: – Color from hex (shared extension)
-extension Color {
-    init?(hex: String) {
-        var str = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-        if str.hasPrefix("#") { str.removeFirst() }
-        guard str.count == 6, let value = UInt64(str, radix: 16) else { return nil }
-        let r = Double((value >> 16) & 0xFF) / 255
-        let g = Double((value >> 8)  & 0xFF) / 255
-        let b = Double(value         & 0xFF) / 255
-        self.init(red: r, green: g, blue: b)
     }
 }

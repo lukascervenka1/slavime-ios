@@ -34,7 +34,7 @@ struct PersonDetailView: View {
                 .padding(.horizontal)
                 .padding(.top, 8)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Theme.surface)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -70,7 +70,7 @@ struct PersonDetailView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+        .brandCardStyle(radius: 20)
     }
 
     private func categoryIcon(_ cat: String) -> String {
@@ -130,7 +130,7 @@ struct PersonDetailView: View {
             }
         }
         .padding()
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .brandCardStyle()
     }
 
     // MARK: – Datum
@@ -145,7 +145,7 @@ struct PersonDetailView: View {
             if let (m, d) = person.nameDayComponents {
                 let days = daysUntil(month: m, day: d)
                 dateRow(
-                    icon: "sun.max.fill", iconColor: .orange,
+                    icon: "sun.max.fill", iconColor: Theme.nameday,
                     label: "Svátek",
                     dateStr: "\(d). \(monthName(m))",
                     daysUntil: days
@@ -159,7 +159,7 @@ struct PersonDetailView: View {
                 let days  = daysUntil(month: m, day: d)
                 let zodiac = zodiacFor(month: m, day: d)
                 dateRow(
-                    icon: "birthday.cake.fill", iconColor: .pink,
+                    icon: "birthday.cake.fill", iconColor: Theme.birthday,
                     label: person.birthYear.map { "Narozeniny · slaví \(upcomingAge(birthYear: $0, month: m, day: d)) let" } ?? "Narozeniny",
                     dateStr: person.birthYear.map { "\(d). \(monthName(m)) \($0)" } ?? "\(d). \(monthName(m))",
                     daysUntil: days,
@@ -174,7 +174,7 @@ struct PersonDetailView: View {
             }
         }
         .padding()
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .brandCardStyle()
     }
 
     private func dateRow(
@@ -211,9 +211,9 @@ struct PersonDetailView: View {
             } else if daysUntil == 1 {
                 Text("Zítra")
                     .font(.subheadline.bold())
-                    .foregroundStyle(.orange)
+                        .foregroundStyle(Theme.brandPrimary)
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Color.orange.opacity(0.1), in: Capsule())
+                    .background(Theme.brandPrimary.opacity(0.12), in: Capsule())
             } else {
                 VStack(alignment: .trailing, spacing: 0) {
                     Text("za \(daysUntil)")
@@ -266,20 +266,20 @@ struct PersonDetailView: View {
                     if days == 0 {
                         Text("Dnes!")
                             .font(.subheadline.bold())
-                            .foregroundStyle(Color.pink)
+                            .foregroundStyle(Theme.birthday)
                             .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Color.pink.opacity(0.12), in: Capsule())
+                            .background(Theme.birthday.opacity(0.12), in: Capsule())
                     } else if days == 1 {
                         Text("Zítra")
                             .font(.subheadline.bold())
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Theme.brandPrimary)
                             .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Color.orange.opacity(0.1), in: Capsule())
+                            .background(Theme.brandPrimary.opacity(0.12), in: Capsule())
                     } else {
                         VStack(alignment: .trailing, spacing: 0) {
                             Text("za \(days)")
                                 .font(.headline.bold())
-                                .foregroundStyle(Color.pink)
+                                .foregroundStyle(Theme.birthday)
                             Text("dní")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -289,7 +289,7 @@ struct PersonDetailView: View {
             }
         }
         .padding()
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .brandCardStyle()
     }
 
     private func anniversaryDateString(_ ann: Anniversary) -> String {
@@ -316,7 +316,7 @@ struct PersonDetailView: View {
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .brandCardStyle()
     }
 
     // MARK: – Helpers

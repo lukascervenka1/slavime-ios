@@ -24,7 +24,7 @@ struct AddPersonView: View {
     @State private var lastName = ""
     @State private var selectedCategory = "Ostatní"
     @State private var emoji = "🎂"
-    @State private var selectedColorHex = Person.availableColors[6]
+        @State private var selectedColorHex = Person.availableColors[0]
 
     // Foto
     @State private var photoData: Data? = nil
@@ -156,7 +156,7 @@ struct AddPersonView: View {
                             Button { selectedColorHex = hex } label: {
                                 ZStack {
                                     Circle()
-                                        .fill(Color(hex: hex)?.gradient ?? Color.blue.gradient)
+                                        .fill(Color(hex: hex)?.gradient ?? Theme.brandPrimary.gradient)
                                         .frame(width: 36, height: 36)
                                     if hex == selectedColorHex {
                                         Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.white)
@@ -348,7 +348,7 @@ struct AddPersonView: View {
         } else {
             ZStack {
                 Circle()
-                    .fill((Color(hex: selectedColorHex) ?? .blue).gradient)
+                    .fill((Color(hex: selectedColorHex) ?? Theme.brandPrimary).gradient)
                     .frame(width: 90, height: 90)
                 Text(emoji).font(.system(size: 44))
             }
