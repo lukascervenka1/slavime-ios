@@ -107,9 +107,5 @@ class Person {
         return (m, d)
     }
 
-    static let availableColors: [String] = [
-        "#FF6B6B", "#FF9F43", "#FFC107", "#A8E063",
-        "#26de81", "#2BCBBA", "#45AAF2", "#4B7BEC",
-        "#A55EEA", "#FC5C65", "#8D8D8D", "#2C3E50"
-    ]
+    static let availableColors: [String] = Theme.avatarPalette
 }

@@ -110,7 +110,7 @@ struct CalendarBrowseView: View {
                     Spacer()
                 }
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Theme.surface)
             .navigationTitle("Kalendář svátků")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

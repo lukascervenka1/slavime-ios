@@ -9,6 +9,7 @@ struct SvatekApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .tint(Theme.brandPrimary)
                 .modelContainer(Self.makeContainer())
         }
     }
