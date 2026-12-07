@@ -1,8 +1,10 @@
 import SwiftUI
 import SwiftData
+import UserNotifications
 
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @Query private var people: [Person]
 
     @AppStorage("dailyDigestEnabled") private var dailyDigestEnabled = false
@@ -18,6 +20,7 @@ struct ContentView: View {
     @State private var selectedCategory: String? = nil
     @State private var giftReminderPerson: Person? = nil
     @State private var giftReminderEventKind = ""
+    @State private var notificationIssue: NotificationService.AuthorizationIssue? = nil
 
     var body: some View {
         // Vypočítáme jednou – zamezíme vícenásobnému výpočtu per render
@@ -35,6 +38,11 @@ struct ContentView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 20, pinnedViews: []) {
+                    if let issue = notificationIssue {
+                        NotificationPermissionBanner(issue: issue)
+                            .padding(.horizontal)
+                    }
+
                     // Dnešní karta – vždy viditelná
                     TodayCard(
                         allEvents: allEvents,
@@ -152,10 +160,11 @@ struct ContentView: View {
             }
             .onAppear {
                 handleGiftReminderDeepLink()
-                if dailyDigestEnabled {
-                    NotificationService.shared.scheduleDailyDigest(
-                        hour: dailyDigestHour, minute: dailyDigestMinute, people: people
-                    )
+                refreshNotificationSchedules()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    refreshNotificationSchedules()
                 }
             }
         }
@@ -200,6 +209,76 @@ struct ContentView: View {
         giftReminderEventKind = UserDefaults.standard.string(forKey: "giftRemindLaterEventKind") ?? "nameday"
         UserDefaults.standard.removeObject(forKey: "giftRemindLaterEventKind")
         giftReminderPerson = person
+    }
+
+    private func refreshNotificationSchedules() {
+        NotificationService.shared.rescheduleEverything(
+            people: people,
+            digestEnabled: dailyDigestEnabled,
+            hour: dailyDigestHour,
+            minute: dailyDigestMinute
+        )
+        Task {
+            let issue = await NotificationService.shared.authorizationIssue()
+            await MainActor.run { notificationIssue = issue }
+        }
+    }
+}
+
+// MARK: – Permission banner
+
+struct NotificationPermissionBanner: View {
+    let issue: NotificationService.AuthorizationIssue
+
+    private var title: String {
+        switch issue {
+        case .denied: return "Notifikace jsou vypnuté"
+        case .ephemeral: return "Dočasné oprávnění k notifikacím"
+        case .alertsDisabled: return "Upozornění jsou omezená"
+        }
+    }
+
+    private var message: String {
+        switch issue {
+        case .denied:
+            return "Připomínky svátků a narozenin nechodí. Povol je v Nastavení."
+        case .ephemeral:
+            return "Oprávnění brzy vyprší. Otevři Nastavení a povol notifikace natrvalo."
+        case .alertsDisabled:
+            return "Systém doručuje notifikace potichu nebo vůbec. Zkontroluj Nastavení → Slavíme."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "bell.slash.fill")
+                    .foregroundStyle(.orange)
+                    .font(.title3)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.subheadline.bold())
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            } label: {
+                Text("Otevřít Nastavení")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(14)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
     }
 }
 

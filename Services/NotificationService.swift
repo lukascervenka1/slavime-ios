@@ -1,11 +1,30 @@
+import BackgroundTasks
 import Foundation
+import SwiftData
 import UserNotifications
 
 final class NotificationService {
     static let shared = NotificationService()
     private init() {}
 
+    /// iOS hard limit for pending local notifications.
+    static let pendingLimit = 64
+    /// Desired daily-digest horizon (one-shot per day). Clamped by remaining budget.
+    static let preferredDigestDays = 45
+    /// Minimum digest days we try to keep when personal reminders compete for slots.
+    static let minimumDigestDays = 14
+    static let bgRefreshTaskIdentifier = "com.personal.Slavime.refresh-notifications"
+
+    private let digestPrefix = "daily-digest-"
+    private let onetimeMarker = "-onetime-"
+
     // MARK: – Permission
+
+    enum AuthorizationIssue: Equatable {
+        case denied
+        case ephemeral
+        case alertsDisabled
+    }
 
     func requestPermission() async -> Bool {
         let center = UNUserNotificationCenter.current()
@@ -18,59 +37,56 @@ final class NotificationService {
         }
     }
 
+    /// Why alerts may not show — used for home banner / Settings.
+    func authorizationIssue() async -> AuthorizationIssue? {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .denied:
+            return .denied
+        case .ephemeral:
+            return .ephemeral
+        case .authorized, .provisional:
+            let alertsOff = settings.alertSetting == .disabled
+            let lockOff = settings.lockScreenSetting == .disabled
+            let centerOff = settings.notificationCenterSetting == .disabled
+            if alertsOff && lockOff && centerOff {
+                return .alertsDisabled
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    // MARK: – Pending audit
+
+    func pendingRequestCount() async -> Int {
+        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests()
+        return pending.count
+    }
+
     // MARK: – Schedule all for person
 
     func scheduleAll(for person: Person) {
-        cancelAll(for: person)
+        let built = buildPersonalCandidates(for: person)
+        let requests = built.map(\.request)
+        let prefix = person.id.uuidString
+        let center = UNUserNotificationCenter.current()
 
-        // Svátek
-        if let (m, d) = person.nameDayComponents {
-            if person.notifyOnDay {
-                schedule(id: "\(person.id)-nameday-on",
-                         title: "🎉 Dnes má svátek \(person.name)!",
-                         body: "Nezapomeň popřát.",
-                         month: m, day: d, hour: person.notifyHour, minute: person.notifyMinute)
-            }
-            if person.notifyDayBefore {
-                let (bm, bd) = dayBefore(month: m, day: d)
-                schedule(id: "\(person.id)-nameday-before",
-                         title: "Zítra má svátek \(person.name)",
-                         body: "Připrav si přání na zítra.",
-                         month: bm, day: bd, hour: 20, minute: 0)
-            }
-            if person.giftReminderNameDay {
-                scheduleGiftReminder(personId: person.id.uuidString, personName: person.name,
-                                     eventMonth: m, eventDay: d,
-                                     daysBefore: person.giftDaysBeforeNameDay,
-                                     eventKind: "nameday", eventLabel: "svátek")
-            }
-        }
+        // Cancel completion před add — stejný pattern jako u denního přehledu.
+        center.getPendingNotificationRequests { pending in
+            let stale = pending
+                .map(\.identifier)
+                .filter { id in
+                    id.hasPrefix(prefix) && !id.contains(self.onetimeMarker)
+                }
+            center.removePendingNotificationRequests(withIdentifiers: stale)
 
-        // Narozeniny
-        if let (m, d) = person.birthdayComponents {
-            let ageStr: String = {
-                guard let year = person.birthYear else { return "" }
-                return " (\(Calendar.current.component(.year, from: Date()) - year + 1) let)"
-            }()
-            if person.notifyOnDay {
-                schedule(id: "\(person.id)-birthday-on",
-                         title: "🎂 Dnes má narozeniny \(person.name)\(ageStr)!",
-                         body: "Nezapomeň popřát.",
-                         month: m, day: d, hour: person.notifyHour, minute: person.notifyMinute)
-            }
-            if person.notifyDayBefore {
-                let (bm, bd) = dayBefore(month: m, day: d)
-                schedule(id: "\(person.id)-birthday-before",
-                         title: "Zítra má narozeniny \(person.name)",
-                         body: "Připrav si přání na zítra.",
-                         month: bm, day: bd, hour: 20, minute: 0)
-            }
-            if person.giftReminderBirthday {
-                scheduleGiftReminder(personId: person.id.uuidString, personName: person.name,
-                                     eventMonth: m, eventDay: d,
-                                     daysBefore: person.giftDaysBeforeBirthday,
-                                     eventKind: "birthday", eventLabel: "narozeniny")
-            }
+            self.addRequestsRespectingLimit(
+                requests,
+                center: center,
+                existingAfterRemoval: pending.filter { !stale.contains($0.identifier) }
+            )
         }
     }
 
@@ -78,7 +94,9 @@ final class NotificationService {
         let center = UNUserNotificationCenter.current()
         let prefix = person.id.uuidString
         center.getPendingNotificationRequests { requests in
-            let ids = requests.filter { $0.identifier.hasPrefix(prefix) }.map(\.identifier)
+            let ids = requests
+                .map(\.identifier)
+                .filter { $0.hasPrefix(prefix) }
             center.removePendingNotificationRequests(withIdentifiers: ids)
         }
     }
@@ -104,7 +122,7 @@ final class NotificationService {
             content: content,
             trigger: trigger
         )
-        UNUserNotificationCenter.current().add(request)
+        addRequestsRespectingLimit([request], center: UNUserNotificationCenter.current(), existingAfterRemoval: nil)
     }
 
     /// Naplánuje jednorázovou připomínku na dárek na konkrétní datum (z "Připomenout znovu")
@@ -123,24 +141,325 @@ final class NotificationService {
             content: content,
             trigger: trigger
         )
-        UNUserNotificationCenter.current().add(request)
+        addRequestsRespectingLimit([request], center: UNUserNotificationCenter.current(), existingAfterRemoval: nil)
+    }
+
+    // MARK: – Full reschedule (launch / scene active / BG)
+
+    /// Přepočítá osobní připomínky + denní přehled. Preferuje nejbližší události při limitu 64.
+    func rescheduleEverything(
+        people: [Person],
+        digestEnabled: Bool,
+        hour: Int,
+        minute: Int,
+        completion: (() -> Void)? = nil
+    ) {
+        // Snapshot na volajícím vlákně — SwiftData objekty nečíst v completion handleru.
+        var personal = people.flatMap { buildPersonalCandidates(for: $0) }
+        personal.sort { $0.sortDate < $1.sortDate }
+
+        let digestRequests: [UNNotificationRequest]
+        if digestEnabled {
+            // Dočasně sestav max horizont; finální počet ořízne budget níž.
+            digestRequests = buildDigestRequests(hour: hour, minute: minute, people: people, dayCount: Self.preferredDigestDays)
+        } else {
+            digestRequests = []
+        }
+
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { pending in
+            let preserved = pending.filter { $0.identifier.contains(self.onetimeMarker) }
+            let managedIds = pending
+                .map(\.identifier)
+                .filter { id in
+                    if id.hasPrefix(self.digestPrefix) { return true }
+                    if id.contains(self.onetimeMarker) { return false }
+                    return id.contains("-nameday-") || id.contains("-birthday-") || id.contains("-gift-")
+                }
+
+            center.removePendingNotificationRequests(withIdentifiers: managedIds)
+
+            let reservedForOnetimes = preserved.count
+            var budget = max(0, Self.pendingLimit - reservedForOnetimes)
+
+            var selectedPersonal: [UNNotificationRequest] = []
+            let digestBudgetFloor = digestEnabled ? Self.minimumDigestDays : 0
+            let personalCap = max(0, budget - digestBudgetFloor)
+
+            for candidate in personal {
+                if selectedPersonal.count >= personalCap { break }
+                selectedPersonal.append(candidate.request)
+            }
+
+            budget -= selectedPersonal.count
+
+            var selectedDigest: [UNNotificationRequest] = []
+            if digestEnabled && budget > 0 {
+                let digestCount = min(digestRequests.count, budget)
+                selectedDigest = Array(digestRequests.prefix(digestCount))
+                if selectedPersonal.count < personal.count
+                    || digestCount < Self.preferredDigestDays {
+                    print("⚠️ Notification budget: personal \(selectedPersonal.count)/\(personal.count), digest \(digestCount)/\(Self.preferredDigestDays), limit \(Self.pendingLimit)")
+                }
+            } else if selectedPersonal.count < personal.count {
+                print("⚠️ Notification budget: personal \(selectedPersonal.count)/\(personal.count) (digest off), limit \(Self.pendingLimit)")
+            }
+
+            let toAdd = selectedPersonal + selectedDigest
+            let group = DispatchGroup()
+            for request in toAdd {
+                group.enter()
+                center.add(request) { error in
+                    if let error {
+                        print("⚠️ Notification add failed [\(request.identifier)]: \(error.localizedDescription)")
+                    }
+                    group.leave()
+                }
+            }
+            group.notify(queue: .main) {
+                completion?()
+            }
+        }
+
+        scheduleNextBGRefresh()
     }
 
     // MARK: – Daily digest
 
-    /// Naplánuje denní ranní přehled na dalších 7 dní.
-    /// Volej při každém spuštění aplikace, pokud je funkce zapnuta.
+    /// Naplánuje denní ranní přehled na delší horizont (až `preferredDigestDays`).
+    /// Volej při každém spuštění aplikace, pokud je funkce zapnuta — raději přes `rescheduleEverything`.
     func scheduleDailyDigest(hour: Int, minute: Int, people: [Person]) {
+        let requests = buildDigestRequests(
+            hour: hour,
+            minute: minute,
+            people: people,
+            dayCount: Self.preferredDigestDays
+        )
+
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { pending in
+            let stale = pending
+                .filter { $0.identifier.hasPrefix(self.digestPrefix) }
+                .map(\.identifier)
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+
+            let remainingBudget = max(0, Self.pendingLimit - (pending.count - stale.count))
+            let capped = Array(requests.prefix(remainingBudget))
+            if capped.count < requests.count {
+                print("⚠️ Digest capped to \(capped.count)/\(requests.count) due to pending limit")
+            }
+            for request in capped {
+                center.add(request) { error in
+                    if let error {
+                        print("⚠️ Notification add failed [\(request.identifier)]: \(error.localizedDescription)")
+                    }
+                }
+            }
+        }
+
+        scheduleNextBGRefresh()
+    }
+
+    func cancelDailyDigest() {
+        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
+            let ids = requests
+                .filter { $0.identifier.hasPrefix(self.digestPrefix) }
+                .map(\.identifier)
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        }
+    }
+
+    // MARK: – Background refresh
+
+    func registerBGRefreshTask() {
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: Self.bgRefreshTaskIdentifier,
+            using: nil
+        ) { task in
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            self.handleBGRefresh(refreshTask)
+        }
+    }
+
+    func scheduleNextBGRefresh() {
+        let request = BGAppRefreshTaskRequest(identifier: Self.bgRefreshTaskIdentifier)
+        // Systém rozhodne o přesném čase; ~12 h je rozumný hint.
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 12 * 60 * 60)
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            print("⚠️ BGAppRefresh schedule failed: \(error.localizedDescription)")
+        }
+    }
+
+    func handleBGRefresh(_ task: BGAppRefreshTask) {
+        scheduleNextBGRefresh()
+
+        let work = Task {
+            do {
+                let container = try ModelContainer(for: Person.self, Anniversary.self)
+                let context = ModelContext(container)
+                let people = try context.fetch(FetchDescriptor<Person>())
+                let defaults = UserDefaults.standard
+                let digestEnabled = defaults.bool(forKey: "dailyDigestEnabled")
+                let hour = defaults.object(forKey: "dailyDigestHour") as? Int ?? 8
+                let minute = defaults.object(forKey: "dailyDigestMinute") as? Int ?? 0
+
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    self.rescheduleEverything(
+                        people: people,
+                        digestEnabled: digestEnabled,
+                        hour: hour,
+                        minute: minute
+                    ) {
+                        cont.resume()
+                    }
+                }
+                task.setTaskCompleted(success: true)
+            } catch {
+                print("⚠️ BGAppRefresh failed: \(error.localizedDescription)")
+                task.setTaskCompleted(success: false)
+            }
+        }
+
+        task.expirationHandler = {
+            work.cancel()
+            task.setTaskCompleted(success: false)
+        }
+    }
+
+    // MARK: – Private helpers
+
+    private struct PersonalCandidate {
+        let request: UNNotificationRequest
+        let sortDate: Date
+    }
+
+    private func buildPersonalCandidates(for person: Person) -> [PersonalCandidate] {
+        var result: [PersonalCandidate] = []
+        let cal = Calendar.current
+
+        if let (m, d) = person.nameDayComponents {
+            let next = NameDayService.shared.nextOccurrence(month: m, day: d)
+            if person.notifyOnDay {
+                result.append(PersonalCandidate(
+                    request: makeRepeatingRequest(
+                        id: "\(person.id)-nameday-on",
+                        title: "🎉 Dnes má svátek \(person.name)!",
+                        body: "Nezapomeň popřát.",
+                        month: m, day: d, hour: person.notifyHour, minute: person.notifyMinute
+                    ),
+                    sortDate: dateOnDay(next, hour: person.notifyHour, minute: person.notifyMinute)
+                ))
+            }
+            if person.notifyDayBefore {
+                let (bm, bd) = dayBefore(month: m, day: d)
+                let beforeDate = cal.date(byAdding: .day, value: -1, to: next) ?? next
+                result.append(PersonalCandidate(
+                    request: makeRepeatingRequest(
+                        id: "\(person.id)-nameday-before",
+                        title: "Zítra má svátek \(person.name)",
+                        body: "Připrav si přání na zítra.",
+                        month: bm, day: bd, hour: 20, minute: 0
+                    ),
+                    sortDate: dateOnDay(beforeDate, hour: 20, minute: 0)
+                ))
+            }
+            if person.giftReminderNameDay {
+                let giftDate = cal.date(byAdding: .day, value: -person.giftDaysBeforeNameDay, to: next) ?? next
+                if let comps = giftReminderComponents(
+                    eventMonth: m, eventDay: d, daysBefore: person.giftDaysBeforeNameDay
+                ) {
+                    let content = UNMutableNotificationContent()
+                    content.title = "🎁 Dárek pro \(person.name)"
+                    content.body = "\(person.name) má za \(person.giftDaysBeforeNameDay) dní svátek. Už máš dárek?"
+                    content.sound = .default
+                    content.categoryIdentifier = "GIFT_REMINDER"
+                    content.userInfo = ["personId": person.id.uuidString, "eventKind": "nameday"]
+                    let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+                    result.append(PersonalCandidate(
+                        request: UNNotificationRequest(
+                            identifier: "\(person.id)-gift-nameday",
+                            content: content,
+                            trigger: trigger
+                        ),
+                        sortDate: dateOnDay(giftDate, hour: 10, minute: 0)
+                    ))
+                }
+            }
+        }
+
+        if let (m, d) = person.birthdayComponents {
+            let next = NameDayService.shared.nextOccurrence(month: m, day: d)
+            // Věk nezatavovat do repeating body — po roce by byl špatně.
+            if person.notifyOnDay {
+                result.append(PersonalCandidate(
+                    request: makeRepeatingRequest(
+                        id: "\(person.id)-birthday-on",
+                        title: "🎂 Dnes má narozeniny \(person.name)!",
+                        body: "Nezapomeň popřát.",
+                        month: m, day: d, hour: person.notifyHour, minute: person.notifyMinute
+                    ),
+                    sortDate: dateOnDay(next, hour: person.notifyHour, minute: person.notifyMinute)
+                ))
+            }
+            if person.notifyDayBefore {
+                let (bm, bd) = dayBefore(month: m, day: d)
+                let beforeDate = cal.date(byAdding: .day, value: -1, to: next) ?? next
+                result.append(PersonalCandidate(
+                    request: makeRepeatingRequest(
+                        id: "\(person.id)-birthday-before",
+                        title: "Zítra má narozeniny \(person.name)",
+                        body: "Připrav si přání na zítra.",
+                        month: bm, day: bd, hour: 20, minute: 0
+                    ),
+                    sortDate: dateOnDay(beforeDate, hour: 20, minute: 0)
+                ))
+            }
+            if person.giftReminderBirthday {
+                let giftDate = cal.date(byAdding: .day, value: -person.giftDaysBeforeBirthday, to: next) ?? next
+                if let comps = giftReminderComponents(
+                    eventMonth: m, eventDay: d, daysBefore: person.giftDaysBeforeBirthday
+                ) {
+                    let content = UNMutableNotificationContent()
+                    content.title = "🎁 Dárek pro \(person.name)"
+                    content.body = "\(person.name) má za \(person.giftDaysBeforeBirthday) dní narozeniny. Už máš dárek?"
+                    content.sound = .default
+                    content.categoryIdentifier = "GIFT_REMINDER"
+                    content.userInfo = ["personId": person.id.uuidString, "eventKind": "birthday"]
+                    let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+                    result.append(PersonalCandidate(
+                        request: UNNotificationRequest(
+                            identifier: "\(person.id)-gift-birthday",
+                            content: content,
+                            trigger: trigger
+                        ),
+                        sortDate: dateOnDay(giftDate, hour: 10, minute: 0)
+                    ))
+                }
+            }
+        }
+
+        return result
+    }
+
+    private func buildDigestRequests(
+        hour: Int,
+        minute: Int,
+        people: [Person],
+        dayCount: Int
+    ) -> [UNNotificationRequest] {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
-
-        // 1) Sestav všechny notifikace dopředu – tady (na hlavním vlákně) je
-        //    bezpečné číst SwiftData objekty Person.
         var requests: [UNNotificationRequest] = []
-        for dayOffset in 0...6 {
+
+        for dayOffset in 0..<dayCount {
             guard let targetDate = cal.date(byAdding: .day, value: dayOffset, to: today) else { continue }
             let month = cal.component(.month, from: targetDate)
-            let day   = cal.component(.day,   from: targetDate)
+            let day = cal.component(.day, from: targetDate)
 
             let calendarNames = NameDayService.shared.names(forMonth: month, day: day)
             let myPeople = people.filter {
@@ -178,58 +497,90 @@ final class NotificationService {
             }
 
             var dc = cal.dateComponents([.year, .month, .day], from: targetDate)
-            dc.hour = hour; dc.minute = minute
+            dc.hour = hour
+            dc.minute = minute
             let trigger = UNCalendarNotificationTrigger(dateMatching: dc, repeats: false)
             let year = cal.component(.year, from: targetDate)
-            let id = "daily-digest-\(year)-\(String(format: "%02d", month))-\(String(format: "%02d", day))"
+            let id = "\(digestPrefix)\(year)-\(String(format: "%02d", month))-\(String(format: "%02d", day))"
             requests.append(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
         }
 
-        // 2) Nejdřív smaž staré přehledy a AŽ POTÉ (uvnitř téhož completion
-        //    handleru) přidej nové. Kdyby mazání běželo zvlášť a asynchronně,
-        //    doběhlo by často až po přidání a smazalo by čerstvě naplánované
-        //    notifikace se stejným ID (překrývající se dny) → výpadky dnů.
-        let center = UNUserNotificationCenter.current()
-        center.getPendingNotificationRequests { pending in
-            let stale = pending
-                .filter { $0.identifier.hasPrefix("daily-digest-") }
-                .map(\.identifier)
-            center.removePendingNotificationRequests(withIdentifiers: stale)
-            for request in requests {
-                center.add(request)
-            }
-        }
+        return requests
     }
 
-    func cancelDailyDigest() {
-        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
-            let ids = requests
-                .filter { $0.identifier.hasPrefix("daily-digest-") }
-                .map(\.identifier)
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
-        }
-    }
-
-    // MARK: – Private
-
-    private func schedule(id: String, title: String, body: String,
-                          month: Int, day: Int, hour: Int, minute: Int) {
+    private func makeRepeatingRequest(
+        id: String,
+        title: String,
+        body: String,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int
+    ) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
 
         var dc = DateComponents()
-        dc.month = month; dc.day = day; dc.hour = hour; dc.minute = minute
+        dc.month = month
+        dc.day = day
+        dc.hour = hour
+        dc.minute = minute
         let trigger = UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)
-        UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: id, content: content, trigger: trigger)
-        )
+        return UNNotificationRequest(identifier: id, content: content, trigger: trigger)
+    }
+
+    /// Při ad-hoc add (jedna osoba / one-shot) respektuj zbývající kapacitu a loguj chyby.
+    private func addRequestsRespectingLimit(
+        _ requests: [UNNotificationRequest],
+        center: UNUserNotificationCenter,
+        existingAfterRemoval: [UNNotificationRequest]?
+    ) {
+        if let existing = existingAfterRemoval {
+            let budget = max(0, Self.pendingLimit - existing.count)
+            let capped = Array(requests.prefix(budget))
+            if capped.count < requests.count {
+                print("⚠️ Skipping \(requests.count - capped.count) notification(s); pending limit \(Self.pendingLimit)")
+            }
+            for request in capped {
+                center.add(request) { error in
+                    if let error {
+                        print("⚠️ Notification add failed [\(request.identifier)]: \(error.localizedDescription)")
+                    }
+                }
+            }
+            return
+        }
+
+        center.getPendingNotificationRequests { pending in
+            let budget = max(0, Self.pendingLimit - pending.count)
+            let capped = Array(requests.prefix(budget))
+            if capped.count < requests.count {
+                print("⚠️ Skipping \(requests.count - capped.count) notification(s); pending limit \(Self.pendingLimit)")
+            }
+            for request in capped {
+                center.add(request) { error in
+                    if let error {
+                        print("⚠️ Notification add failed [\(request.identifier)]: \(error.localizedDescription)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func dateOnDay(_ day: Date, hour: Int, minute: Int) -> Date {
+        let cal = Calendar.current
+        var comps = cal.dateComponents([.year, .month, .day], from: day)
+        comps.hour = hour
+        comps.minute = minute
+        return cal.date(from: comps) ?? day
     }
 
     private func dayBefore(month: Int, day: Int) -> (Int, Int) {
         var comps = DateComponents()
-        comps.month = month; comps.day = day
+        comps.month = month
+        comps.day = day
         comps.year = Calendar.current.component(.year, from: Date())
         let cal = Calendar.current
         guard let date = cal.date(from: comps),
@@ -239,15 +590,16 @@ final class NotificationService {
 
     private func giftReminderComponents(eventMonth: Int, eventDay: Int, daysBefore: Int) -> DateComponents? {
         var comps = DateComponents()
-        comps.month = eventMonth; comps.day = eventDay
+        comps.month = eventMonth
+        comps.day = eventDay
         comps.year = Calendar.current.component(.year, from: Date())
         let cal = Calendar.current
         guard let eventDate = cal.date(from: comps),
               let reminderDate = cal.date(byAdding: .day, value: -daysBefore, to: eventDate) else { return nil }
         var result = DateComponents()
-        result.month  = cal.component(.month,  from: reminderDate)
-        result.day    = cal.component(.day,    from: reminderDate)
-        result.hour   = 10
+        result.month = cal.component(.month, from: reminderDate)
+        result.day = cal.component(.day, from: reminderDate)
+        result.hour = 10
         result.minute = 0
         return result
     }
